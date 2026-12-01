@@ -66,7 +66,7 @@
             type="primary"
             size="mini"
             @click="openPick(scope.row)"
-          >拣选</el-button>
+          >拣选/编辑</el-button>
           <el-button
             v-if="scope.row.status === 'PICKED'"
             type="success"
@@ -135,37 +135,137 @@
       </div>
     </el-dialog>
 
-    <!-- 拣选 -->
+    <!-- 拣选（WLS-09：多行拣选明细 + 草稿可反复保存 + 数量核对后标记） -->
     <el-dialog
-      title="拣选"
+      title="出库作业 · 拣选"
       :visible.sync="pickVisible"
-      width="460px"
+      width="980px"
       @closed="resetPickForm"
     >
-      <el-form :model="pickForm" :rules="pickRules" ref="pickForm" label-width="100px">
-        <el-form-item label="出库单号">
-          <span>{{ pickForm.outboundNo }}</span>
-        </el-form-item>
-        <el-form-item label="实拣数量" prop="pickedQty">
-          <el-input-number
-            v-model="pickForm.pickedQty"
-            :min="1"
-            :step="1"
-            style="width: 100%"
-          ></el-input-number>
-        </el-form-item>
-      </el-form>
+      <div class="pick-summary">
+        <span>出库单号：<b>{{ pickForm.outboundNo }}</b></span>
+        <span>关联订单：<b>{{ pickForm.orderNo || ('#' + pickForm.orderId) }}</b></span>
+        <span>订单需求：<b>{{ pickForm.demandQty }}</b></span>
+        <span :class="demandMatch ? 'demand-ok' : 'demand-warn'">
+          明细需求合计：{{ totalRequired }} / {{ pickForm.demandQty }}
+        </span>
+      </div>
+
+      <el-table :data="pickForm.lines" border size="mini" style="width: 100%">
+        <el-table-column type="index" label="#" width="45" align="center"></el-table-column>
+        <el-table-column label="货品" min-width="170">
+          <template slot-scope="scope">
+            <el-select
+              v-model="scope.row.productId"
+              size="mini"
+              placeholder="货品"
+              :disabled="scope.row.marked"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="p in productOptions"
+                :key="p.value"
+                :label="p.label"
+                :value="p.value"
+              ></el-option>
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="库位" min-width="150">
+          <template slot-scope="scope">
+            <el-select
+              v-model="scope.row.locationId"
+              size="mini"
+              placeholder="库位"
+              :disabled="scope.row.marked"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="l in locationOptions"
+                :key="l.value"
+                :label="l.label"
+                :value="l.value"
+              ></el-option>
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="需求数量" width="130" align="center">
+          <template slot-scope="scope">
+            <el-input-number
+              v-model="scope.row.requiredQty"
+              :min="0"
+              :step="1"
+              size="mini"
+              controls-position="right"
+              :disabled="scope.row.marked"
+              style="width: 110px"
+            ></el-input-number>
+          </template>
+        </el-table-column>
+        <el-table-column label="实拣数量" width="130" align="center">
+          <template slot-scope="scope">
+            <el-input-number
+              v-model="scope.row.pickedQty"
+              :min="0"
+              :step="1"
+              size="mini"
+              controls-position="right"
+              :disabled="scope.row.marked"
+              style="width: 110px"
+            ></el-input-number>
+          </template>
+        </el-table-column>
+        <el-table-column label="标记状态" width="100" align="center">
+          <template slot-scope="scope">
+            <el-tag :type="scope.row.marked ? 'success' : 'info'" size="mini">
+              {{ scope.row.marked ? '已标记' : '未标记' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="200" fixed="right">
+          <template slot-scope="scope">
+            <el-button
+              v-if="!scope.row.marked"
+              type="primary"
+              size="mini"
+              @click="markLine(scope.row)"
+            >标记已拣选</el-button>
+            <el-button v-else size="mini" @click="unmarkLine(scope.row)">取消标记</el-button>
+            <el-button
+              type="danger"
+              icon="el-icon-delete"
+              size="mini"
+              :disabled="scope.row.marked"
+              @click="removeLine(scope.$index)"
+            ></el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="pick-toolbar">
+        <el-button size="mini" icon="el-icon-plus" @click="addLine">添加明细</el-button>
+        <span class="pick-hint">
+          规则：实拣数量 ≠ 需求数量时弹提示且不能标记；已标记行的数量会被锁定。
+        </span>
+      </div>
+
       <div slot="footer">
         <el-button @click="pickVisible = false">取消</el-button>
-        <el-button type="primary" :loading="picking" @click="submitPick">确 定</el-button>
+        <el-button :loading="savingDraft" @click="saveDraft">保存草稿</el-button>
+        <el-button
+          type="primary"
+          :loading="picking"
+          :disabled="!allMarked"
+          @click="submitPick"
+        >完成拣选</el-button>
       </div>
     </el-dialog>
 
-    <!-- 确认出库 -->
+    <!-- 确认出库（WLS-11：提交明细预览 + 运单号自动生成 + 提交后锁定） -->
     <el-dialog
       title="确认出库"
       :visible.sync="confirmVisible"
-      width="460px"
+      width="560px"
       @closed="resetConfirmForm"
     >
       <el-form
@@ -181,12 +281,50 @@
           <span>{{ confirmForm.pickedQty }}</span>
         </el-form-item>
         <el-form-item label="运单号" prop="trackingNo">
-          <el-input v-model="confirmForm.trackingNo" placeholder="请输入模拟运单号"></el-input>
+          <div class="tracking-row">
+            <el-input
+              v-model="confirmForm.trackingNo"
+              readonly
+              placeholder="点击右侧按钮生成运单号"
+            ></el-input>
+            <el-button :loading="generating" @click="generateTracking">生成运单号</el-button>
+          </div>
+          <div class="form-tip">
+            运单号由系统自动生成（当前为 mock 数据，待 A 的接口就绪后替换 generateTrackingNo 的实现）。
+          </div>
         </el-form-item>
       </el-form>
+      <el-divider content-position="left">本次提交会改什么</el-divider>
+      <div class="commit-preview">
+        <div class="commit-item">
+          <span class="commit-label">库存</span>
+          <span>库存 #{{ confirmForm.inventoryId }} 扣减 {{ confirmForm.pickedQty }}</span>
+        </div>
+        <div class="commit-item">
+          <span class="commit-label">流水</span>
+          <span>新增 1 条 OUT 流水，变动 -{{ confirmForm.pickedQty }}</span>
+        </div>
+        <div class="commit-item">
+          <span class="commit-label">状态</span>
+          <span>
+            出库单 → 已确认；订单 {{ confirmForm.orderNo || ('#' + confirmForm.orderId) }} → 已发货
+          </span>
+        </div>
+        <div class="commit-item">
+          <span class="commit-label">运单号</span>
+          <span>{{ confirmForm.trackingNo || '自动生成' }}（系统生成，无需手填）</span>
+        </div>
+      </div>
+
       <div slot="footer">
-        <el-button @click="confirmVisible = false">取消</el-button>
-        <el-button type="primary" :loading="confirming" @click="submitConfirm">确认出库</el-button>
+        <el-button @click="confirmVisible = false">关 闭</el-button>
+        <el-button
+          v-if="!confirmDone"
+          type="primary"
+          :loading="confirming"
+          @click="submitConfirm"
+        >确认出库</el-button>
+        <el-tag v-else type="success">已提交，不可再次操作</el-tag>
       </div>
     </el-dialog>
   </div>
@@ -197,6 +335,8 @@ import { outboundApi, orderApi, inventoryApi } from '../api'
 import { currentUserId } from '../utils/auth'
 import {
   OUTBOUND_STATUS_OPTIONS,
+  PRODUCT_OPTIONS,
+  LOCATION_OPTIONS,
   outboundStatus,
   productLabel,
   locationLabel
@@ -224,21 +364,34 @@ export default {
       },
       creating: false,
 
-      // 拣选
+      // 拣选（WLS-09：多行明细）
       pickVisible: false,
-      pickForm: { id: null, outboundNo: '', pickedQty: 1 },
-      pickRules: {
-        pickedQty: [{ required: true, message: '请输入实拣数量', trigger: 'change' }]
-      },
+      pickForm: this.emptyPickForm(),
+      productOptions: PRODUCT_OPTIONS,
+      locationOptions: LOCATION_OPTIONS,
+      savingDraft: false,
       picking: false,
 
-      // 确认出库
+      // 确认出库（WLS-11：运单号自动生成）
       confirmVisible: false,
       confirmForm: { id: null, outboundNo: '', pickedQty: null, trackingNo: '' },
       confirmRules: {
-        trackingNo: [{ required: true, message: '请输入运单号', trigger: 'blur' }]
+        trackingNo: [{ required: true, message: '请生成运单号', trigger: 'change' }]
       },
-      confirming: false
+      confirming: false,
+      generating: false,
+      confirmDone: false
+    }
+  },
+  computed: {
+    totalRequired() {
+      return this.pickForm.lines.reduce((sum, l) => sum + Number(l.requiredQty || 0), 0)
+    },
+    demandMatch() {
+      return this.totalRequired === Number(this.pickForm.demandQty || 0)
+    },
+    allMarked() {
+      return this.pickForm.lines.length > 0 && this.pickForm.lines.every(l => l.marked)
     }
   },
   methods: {
@@ -247,6 +400,17 @@ export default {
     locationLabel,
     emptyCreateForm() {
       return { outboundNo: '', orderId: null, inventoryId: null }
+    },
+    emptyPickForm() {
+      return {
+        id: null,
+        outboundNo: '',
+        orderId: null,
+        orderNo: '',
+        demandQty: 0,
+        inventoryId: null,
+        lines: []
+      }
     },
     orderOptionLabel(o) {
       return (
@@ -335,52 +499,165 @@ export default {
       })
     },
 
-    // ---------- 拣选 ----------
+    // ---------- 拣选（WLS-09） ----------
     openPick(row) {
-      this.pickForm = {
-        id: row.id,
-        outboundNo: row.outboundNo,
-        pickedQty: row.pickedQty || 1
-      }
+      const form = this.emptyPickForm()
+      form.id = row.id
+      form.outboundNo = row.outboundNo
+      form.orderId = row.orderId
+      form.inventoryId = row.inventoryId
+      this.pickForm = form
       this.pickVisible = true
+      // 订单需求 + 已保存的多行拣选明细
+      Promise.all([outboundApi.lines(row.id), orderApi.list(), inventoryApi.list()])
+        .then(([lines, orders, inventories]) => {
+          const order = (orders || []).find(o => o.id === row.orderId)
+          const inv = (inventories || []).find(i => i.id === row.inventoryId)
+          form.orderNo = order ? order.orderNo : ''
+          form.demandQty = order ? order.quantity : 0
+          if (lines && lines.length) {
+            form.lines = lines.map(l => Object.assign({}, l))
+          } else {
+            form.lines = [{
+              id: null,
+              outboundId: row.id,
+              productId: order ? order.productId : null,
+              locationId: inv ? inv.locationId : null,
+              requiredQty: order ? order.quantity : 0,
+              pickedQty: row.pickedQty == null ? null : row.pickedQty,
+              marked: false
+            }]
+          }
+        })
+        .catch(() => {})
     },
     resetPickForm() {
-      this.pickForm = { id: null, outboundNo: '', pickedQty: 1 }
-      if (this.$refs.pickForm) this.$refs.pickForm.resetFields()
+      this.pickForm = this.emptyPickForm()
     },
-    submitPick() {
-      this.$refs.pickForm.validate(valid => {
-        if (!valid) return
-        this.picking = true
-        outboundApi
-          .pick(this.pickForm.id, this.pickForm.pickedQty)
-          .then(() => {
-            this.$message.success('拣选完成，单据状态已更新为「已拣选」')
-            this.pickVisible = false
-            this.loadData()
-          })
-          .catch(() => {})
-          .finally(() => {
-            this.picking = false
-          })
+    addLine() {
+      const first = this.pickForm.lines[0]
+      this.pickForm.lines.push({
+        id: null,
+        outboundId: this.pickForm.id,
+        productId: first ? first.productId : null,
+        locationId: first ? first.locationId : null,
+        requiredQty: 0,
+        pickedQty: null,
+        marked: false
       })
     },
+    removeLine(index) {
+      this.pickForm.lines.splice(index, 1)
+    },
+    markLine(row) {
+      if (row.pickedQty == null || row.pickedQty === '') {
+        this.$message.warning('请先录入实拣数量')
+        return
+      }
+      if (Number(row.requiredQty) <= 0 || Number(row.pickedQty) <= 0) {
+        this.$message.warning('需求数量与实拣数量需大于 0')
+        return
+      }
+      if (Number(row.pickedQty) !== Number(row.requiredQty)) {
+        this.$message.warning(
+          '实拣数量 ' + row.pickedQty + ' 与需求数量 ' + row.requiredQty +
+          ' 不一致，请核对后再标记'
+        )
+        return
+      }
+      row.marked = true
+      this.$message.success('已标记，实拣数量已锁定')
+    },
+    unmarkLine(row) {
+      row.marked = false
+    },
+    saveDraft() {
+      this.savingDraft = true
+      outboundApi
+        .saveLines(this.pickForm.id, this.pickForm.lines)
+        .then(lines => {
+          if (lines && lines.length) this.pickForm.lines = lines
+          this.$message.success('草稿已保存，可继续修改并反复保存')
+          this.loadData()
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.savingDraft = false
+        })
+    },
+    submitPick() {
+      if (!this.allMarked) {
+        this.$message.warning('请先完成所有明细的标记，且实拣数量需与需求数量一致')
+        return
+      }
+      const totalPicked = this.pickForm.lines.reduce(
+        (sum, l) => sum + Number(l.pickedQty || 0), 0
+      )
+      this.picking = true
+      outboundApi
+        .pick(this.pickForm.id, totalPicked)
+        .then(() => {
+          this.$message.success('拣选完成，单据状态已更新为「已拣选」')
+          this.pickVisible = false
+          this.loadData()
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.picking = false
+        })
+    },
 
-    // ---------- 确认出库 ----------
+    // ---------- 确认出库（WLS-11） ----------
     openConfirm(row) {
+      if (row.status === 'CONFIRMED') return
+      this.confirmDone = false
       this.confirmForm = {
         id: row.id,
         outboundNo: row.outboundNo,
         pickedQty: row.pickedQty,
+        inventoryId: row.inventoryId,
+        orderId: row.orderId,
+        orderNo: '',
         trackingNo: ''
       }
       this.confirmVisible = true
+      this.generateTracking()
+      // 摘要里要显示关联订单号（后端暂无按 id 查询接口，取列表 frontend 过滤）
+      orderApi
+        .list()
+        .then(orders => {
+          if (this.confirmForm.id !== row.id) return
+          const order = (orders || []).find(o => o.id === row.orderId)
+          this.confirmForm.orderNo = order ? order.orderNo : ''
+        })
+        .catch(() => {})
+    },
+    // 运单号自动生成：当前走 mock。A 的接口就绪后只需改 api/index.js 中的 generateTrackingNo，
+    // 这里的界面与调用方式保持不变。
+    generateTracking() {
+      if (!this.confirmForm.id) return
+      this.generating = true
+      outboundApi
+        .generateTrackingNo(this.confirmForm.id)
+        .then(no => {
+          this.confirmForm.trackingNo = no
+          this.$message.success('运单号已自动生成')
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.generating = false
+        })
     },
     resetConfirmForm() {
-      this.confirmForm = { id: null, outboundNo: '', pickedQty: null, trackingNo: '' }
+      this.confirmForm = {
+        id: null, outboundNo: '', pickedQty: null,
+        inventoryId: null, orderId: null, orderNo: '', trackingNo: ''
+      }
+      this.confirmDone = false
       if (this.$refs.confirmForm) this.$refs.confirmForm.resetFields()
     },
     submitConfirm() {
+      if (this.confirmDone) return
       this.$refs.confirmForm.validate(valid => {
         if (!valid) return
         const confirmedBy = currentUserId()
@@ -392,8 +669,9 @@ export default {
         outboundApi
           .confirm(this.confirmForm.id, this.confirmForm.trackingNo, confirmedBy)
           .then(() => {
+            this.confirmDone = true
             this.$message.success('确认出库成功，库存已扣减')
-            this.confirmVisible = false
+            // 不关闭弹窗：按钮已隐藏，避免重复提交；关闭后才重置状态
             this.loadData()
           })
           .catch(() => {})
@@ -430,5 +708,56 @@ export default {
 .done-text {
   color: #909399;
   font-size: 13px;
+}
+.pick-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  background: #fafafa;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #606266;
+}
+.demand-ok {
+  color: #67c23a;
+}
+.demand-warn {
+  color: #e6a23c;
+  font-weight: bold;
+}
+.pick-toolbar {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pick-hint {
+  font-size: 12px;
+  color: #909399;
+}
+.tracking-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.commit-preview {
+  background: #fafafa;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: #606266;
+}
+.commit-item {
+  display: flex;
+  gap: 12px;
+  line-height: 26px;
+}
+.commit-label {
+  flex: 0 0 56px;
+  color: #909399;
 }
 </style>
