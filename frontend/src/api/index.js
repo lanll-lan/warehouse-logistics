@@ -33,7 +33,15 @@ export const outboundApi = {
       trackingNo: String(trackingNo),
       confirmedBy: String(confirmedBy)
     }),
-  withdraw: id => request.post('/outbound/' + id + '/withdraw')
+  withdraw: id => request.post('/outbound/' + id + '/withdraw'),
+
+  // WLS-09：拣选明细多行草稿，可反复保存
+  lines: id => request.get('/outbound/' + id + '/lines'),
+  saveLines: (id, lines) => request.post('/outbound/' + id + '/lines', { lines }),
+
+  // WLS-11：运单号自动生成。当前走 mock；A 的接口就绪后把这里的 URL/请求体换成真实契约即可，
+  // 页面组件（Outbound.vue 的 generateTracking）不用改。
+  generateTrackingNo: id => request.post('/outbound/' + id + '/tracking-no')
 }
 
 // 商品与库位（WLS-04）

@@ -6,6 +6,9 @@
 // 通用时间戳
 const T = '2026-11-23T14:55:04'
 
+// WLS-11：运单号自动生成（mock）。A 的后端接口就绪后，前端只换 generateTrackingNo 的调用实现。
+let trackingSeq = 1
+
 const DB = {
   user: { id: 1, username: 'admin', role: 'ADMIN', enabled: true, createdAt: T, updatedAt: T },
   products: [
@@ -28,6 +31,11 @@ const DB = {
     { id: 1, outboundNo: 'OUT20261123001', orderId: 1, inventoryId: 1, pickedQty: 5, status: 'CONFIRMED', trackingNo: 'SF1234567890', createdBy: 1, createdAt: T, confirmedBy: 1, confirmedAt: T },
     { id: 2, outboundNo: 'OUT20261123002', orderId: 2, inventoryId: 2, pickedQty: null, status: 'DRAFT', trackingNo: null, createdBy: 1, createdAt: T, confirmedBy: null, confirmedAt: null }
   ],
+  // WLS-09：拣选明细（多行），按出库单 id 分组。订单需求拆到多行，逐行核对。
+  outboundLines: {
+    1: [{ id: 101, outboundId: 1, productId: 1, locationId: 1, requiredQty: 5, pickedQty: 5, marked: true }],
+    2: [{ id: 102, outboundId: 2, productId: 2, locationId: 2, requiredQty: 8, pickedQty: null, marked: false }]
+  },
   inbound: [
     { id: 1, inboundNo: 'IN20261123001', sourceName: '供应商A', status: 'DRAFT', createdBy: 1, createdAt: T, confirmedBy: null, confirmedAt: null }
   ],
@@ -70,8 +78,65 @@ export function mockAdapter(config) {
     data = Object.assign({ id: 99, status: 'PENDING', createdAt: T }, JSON.parse(config.data || '{}'))
   } else if (url.indexOf('/orders') === 0) {
     data = DB.orders
+  } else if (url.indexOf('/outbound/') >= 0 && url.indexOf('/lines') >= 0 && method === 'post') {
+    // WLS-09：保存草稿拣选明细，可反复调用（同一出库单覆盖保存）
+    const id = url.split('/')[2]
+    const body = JSON.parse(config.data || '{}')
+    const lines = (body.lines || []).map((line, index) =>
+      Object.assign({}, line, {
+        id: line.id || Date.now() + index,
+        outboundId: Number(id)
+      })
+    )
+    DB.outboundLines[id] = lines
+    const out = DB.outbound.find(o => String(o.id) === String(id))
+    if (out) {
+      const marked = lines.filter(l => l.marked)
+      out.pickedQty = marked.length ? marked.reduce((sum, l) => sum + Number(l.pickedQty || 0), 0) : null
+    }
+    data = lines
+  } else if (url.indexOf('/outbound/') >= 0 && url.indexOf('/lines') >= 0) {
+    const id = url.split('/')[2]
+    data = DB.outboundLines[id] || []
+  } else if (url.indexOf('/outbound/') >= 0 && url.indexOf('/tracking-no') >= 0) {
+    // WLS-11：mock 生成运单号；接了 A 的接口后删掉这条规则即可
+    data = 'SF' + Date.now().toString().slice(-10) + String(trackingSeq++).padStart(3, '0')
+  } else if (url.indexOf('/outbound/') >= 0 && url.indexOf('/pick') >= 0 && method === 'put') {
+    const id = url.split('/')[2]
+    const body = JSON.parse(config.data || '{}')
+    const out = DB.outbound.find(o => String(o.id) === String(id))
+    if (out) {
+      out.pickedQty = Number(body.pickedQty)
+      out.status = 'PICKED'
+    }
+    data = null
+  } else if (url.indexOf('/outbound/') >= 0 && url.indexOf('/confirm') >= 0 && method === 'post') {
+    const id = url.split('/')[2]
+    const body = JSON.parse(config.data || '{}')
+    const out = DB.outbound.find(o => String(o.id) === String(id))
+    if (out) {
+      out.status = 'CONFIRMED'
+      out.trackingNo = body.trackingNo || out.trackingNo
+      out.confirmedAt = T
+      const order = DB.orders.find(o => o.id === out.orderId)
+      if (order) order.status = 'SHIPPED'
+    }
+    data = null
   } else if (url.indexOf('/outbound/draft') === 0) {
-    data = Object.assign({ id: 99, status: 'DRAFT', createdAt: T }, JSON.parse(config.data || '{}'))
+    const body = JSON.parse(config.data || '{}')
+    data = Object.assign({ id: 99, status: 'DRAFT', createdAt: T }, body)
+    DB.outbound.push(data)
+    const order = DB.orders.find(o => String(o.id) === String(data.orderId))
+    const inv = DB.inventory.find(i => String(i.id) === String(data.inventoryId))
+    DB.outboundLines[String(data.id)] = [{
+      id: Date.now(),
+      outboundId: data.id,
+      productId: order ? order.productId : null,
+      locationId: inv ? inv.locationId : null,
+      requiredQty: order ? order.quantity : 0,
+      pickedQty: null,
+      marked: false
+    }]
   } else if (url.indexOf('/outbound') === 0) {
     data = DB.outbound
   } else if (url.indexOf('/inbound') === 0 && url.indexOf('/line') >= 0) {
