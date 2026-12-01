@@ -69,9 +69,9 @@
           <el-select v-model="form.productId" placeholder="请选择商品" style="width: 100%">
             <el-option
               v-for="p in productOptions"
-              :key="p.value"
-              :label="p.label"
-              :value="p.value"
+              :key="p.id"
+              :label="`${p.sku} ${p.name}`"
+              :value="p.id"
             ></el-option>
           </el-select>
         </el-form-item>
@@ -96,9 +96,7 @@
 import { orderApi } from '../api'
 import { currentUserId } from '../utils/auth'
 import {
-  PRODUCT_OPTIONS,
   ORDER_STATUS_OPTIONS,
-  productLabel,
   orderStatus
 } from '../data/dictionary'
 
@@ -111,7 +109,6 @@ export default {
       list: [],
       query: { orderNo: '', status: '' },
       createVisible: false,
-      productOptions: PRODUCT_OPTIONS,
       statusOptions: ORDER_STATUS_OPTIONS,
       form: this.emptyForm(),
       rules: {
@@ -122,8 +119,15 @@ export default {
       }
     }
   },
+  computed: {
+    productOptions() {
+      return this.$store.state.products
+    }
+  },
   methods: {
-    productLabel,
+    productLabel(id) {
+      return this.$store.getters.productLabel(id)
+    },
     orderStatus,
     emptyForm() {
       return { orderNo: '', customerName: '', productId: null, quantity: 1 }
@@ -184,6 +188,7 @@ export default {
     }
   },
   created() {
+    this.$store.dispatch('fetchProducts')
     this.loadData()
   }
 }

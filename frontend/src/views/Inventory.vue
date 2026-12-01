@@ -12,9 +12,9 @@
         >
           <el-option
             v-for="p in productOptions"
-            :key="p.value"
-            :label="p.label"
-            :value="p.value"
+            :key="p.id"
+            :label="`${p.sku} ${p.name}`"
+            :value="p.id"
           ></el-option>
         </el-select>
       </el-form-item>
@@ -27,9 +27,9 @@
         >
           <el-option
             v-for="l in locationOptions"
-            :key="l.value"
-            :label="l.label"
-            :value="l.value"
+            :key="l.id"
+            :label="`${l.locationCode} ${l.name}`"
+            :value="l.id"
           ></el-option>
         </el-select>
       </el-form-item>
@@ -64,12 +64,6 @@
 
 <script>
 import { inventoryApi } from '../api'
-import {
-  PRODUCT_OPTIONS,
-  LOCATION_OPTIONS,
-  productLabel,
-  locationLabel
-} from '../data/dictionary'
 
 export default {
   name: 'Inventory',
@@ -77,14 +71,24 @@ export default {
     return {
       loading: false,
       list: [],
-      query: { productId: null, locationId: null },
-      productOptions: PRODUCT_OPTIONS,
-      locationOptions: LOCATION_OPTIONS
+      query: { productId: null, locationId: null }
+    }
+  },
+  computed: {
+    productOptions() {
+      return this.$store.state.products
+    },
+    locationOptions() {
+      return this.$store.state.locations
     }
   },
   methods: {
-    productLabel,
-    locationLabel,
+    productLabel(id) {
+      return this.$store.getters.productLabel(id)
+    },
+    locationLabel(id) {
+      return this.$store.getters.locationLabel(id)
+    },
     loadData() {
       this.loading = true
       const params = {}
@@ -106,6 +110,8 @@ export default {
     }
   },
   created() {
+    this.$store.dispatch('fetchProducts')
+    this.$store.dispatch('fetchLocations')
     this.loadData()
   }
 }

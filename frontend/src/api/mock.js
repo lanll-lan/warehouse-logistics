@@ -1,6 +1,12 @@
 /**
  * 本地mock数据。request.js在USE_MOCK开启时走这里，前端不用等后端就能开发。
  * 数据参考 seed.sql，结构与 docs/API契约.md 一致。
+ *
+ * 说明：
+ * - DB 即本地假数据库，写操作（新建/拣选/确认/删除等）会同步回写 DB，
+ *   保证“新增后刷新列表立刻能看到”，和真实后端行为一致。
+ * - 业务规则校验（版本号、库存充足性、明细唯一性等）mock 不做，
+ *   这些要等对接真实后端才验证。
  */
 
 // 通用时间戳
@@ -47,6 +53,16 @@ const DB = {
   ]
 }
 
+/** 取下一个自增 id */
+function nextId(list) {
+  return list.reduce((max, item) => Math.max(max, item.id || 0), 0) + 1
+}
+
+/** 把 url 拆成路径段，如 /inbound/1/line/2 -> ['inbound','1','line','2'] */
+function segments(url) {
+  return url.replace(/^\/+/, '').split('/').filter(Boolean)
+}
+
 /**
  * 按请求url和method返回假数据（即axios adapter的返回值）。
  * 新增接口时要在这里加一条匹配规则。
@@ -54,40 +70,168 @@ const DB = {
 export function mockAdapter(config) {
   const url = config.url || ''
   const method = (config.method || 'get').toLowerCase()
+  const body = config.data ? JSON.parse(config.data) : {}
+  const params = config.params || {}
+  const seg = segments(url)
   let data = null
 
+  // ---------- 登录与用户 ----------
   if (url === '/login') {
     data = { token: 'mock-token', user: DB.user }
   } else if (url === '/user/info') {
     data = DB.user
+
+  // ---------- 商品 / 库位（WLS-04） ----------
   } else if (url.indexOf('/products') === 0) {
-    data = DB.products.filter(p => !config.params || !config.params.enabled || p.enabled === (config.params.enabled === 'true' || config.params.enabled === true))
+    data = DB.products.filter(p => !params.enabled || p.enabled === (params.enabled === 'true' || params.enabled === true))
   } else if (url.indexOf('/locations') === 0) {
-    data = DB.locations.filter(l => !config.params || !config.params.enabled || l.enabled === (config.params.enabled === 'true' || config.params.enabled === true))
+    data = DB.locations.filter(l => !params.enabled || l.enabled === (params.enabled === 'true' || params.enabled === true))
+
+  // ---------- 库存 ----------
   } else if (url.indexOf('/inventory') === 0) {
     data = DB.inventory
+
+  // ---------- 订单 ----------
   } else if (url.indexOf('/orders') === 0 && method === 'post') {
-    data = Object.assign({ id: 99, status: 'PENDING', createdAt: T }, JSON.parse(config.data || '{}'))
+    const order = {
+      id: nextId(DB.orders),
+      status: 'PENDING',
+      createdAt: T,
+      orderNo: body.orderNo,
+      customerName: body.customerName,
+      productId: Number(body.productId),
+      quantity: Number(body.quantity),
+      createdBy: Number(body.createdBy)
+    }
+    DB.orders.push(order)
+    data = order
   } else if (url.indexOf('/orders') === 0) {
     data = DB.orders
-  } else if (url.indexOf('/outbound/draft') === 0) {
-    data = Object.assign({ id: 99, status: 'DRAFT', createdAt: T }, JSON.parse(config.data || '{}'))
+
+  // ---------- 出库 ----------
+  } else if (url === '/outbound/draft') {
+    const outbound = {
+      id: nextId(DB.outbound),
+      status: 'DRAFT',
+      pickedQty: null,
+      trackingNo: null,
+      confirmedBy: null,
+      confirmedAt: null,
+      createdAt: T,
+      outboundNo: body.outboundNo,
+      orderId: Number(body.orderId),
+      inventoryId: Number(body.inventoryId),
+      createdBy: Number(body.createdBy)
+    }
+    DB.outbound.push(outbound)
+    data = outbound
+  } else if (url.indexOf('/outbound/') === 0) {
+    // /outbound/{id}/pick | /confirm | /withdraw
+    const outbound = DB.outbound.find(o => o.id === Number(seg[1]))
+    if (seg[2] === 'pick') {
+      if (outbound) {
+        outbound.pickedQty = Number(body.pickedQty)
+        outbound.status = 'PICKED'
+      }
+      data = null
+    } else if (seg[2] === 'confirm') {
+      if (outbound) {
+        outbound.status = 'CONFIRMED'
+        outbound.trackingNo = body.trackingNo
+        outbound.confirmedBy = Number(body.confirmedBy)
+        outbound.confirmedAt = T
+      }
+      data = null
+    } else if (seg[2] === 'withdraw') {
+      if (outbound && outbound.status === 'PICKED') {
+        outbound.status = 'DRAFT'
+        outbound.pickedQty = null
+      }
+      data = null
+    }
   } else if (url.indexOf('/outbound') === 0) {
     data = DB.outbound
-  } else if (url.indexOf('/inbound') === 0 && url.indexOf('/line') >= 0) {
-    data = { id: 99 }
+
+  // ---------- 入库（WLS-05） ----------
+  } else if (/^\/inbound\/\d+\/line\/\d+$/.test(url)) {
+    // DELETE /inbound/{id}/line/{lineId}
+    const lineId = Number(seg[3])
+    DB.inboundLines = DB.inboundLines.filter(l => l.id !== lineId)
+    data = null
+  } else if (/^\/inbound\/\d+\/line/.test(url)) {
+    const inboundId = Number(seg[1])
+    if (method === 'get') {
+      data = DB.inboundLines.filter(l => l.inboundId === inboundId)
+    } else {
+      const line = {
+        id: nextId(DB.inboundLines),
+        inboundId,
+        productId: Number(body.productId),
+        locationId: Number(body.locationId),
+        quantity: Number(body.quantity)
+      }
+      DB.inboundLines.push(line)
+      data = line
+    }
+  } else if (/^\/inbound\/\d+\/confirm$/.test(url)) {
+    const inbound = DB.inbound.find(i => i.id === Number(seg[1]))
+    if (inbound) {
+      inbound.status = 'CONFIRMED'
+      inbound.confirmedBy = Number(body.confirmedBy || DB.user.id)
+      inbound.confirmedAt = T
+    }
+    data = null
+  } else if (url === '/inbound/draft') {
+    const inbound = {
+      id: nextId(DB.inbound),
+      status: 'DRAFT',
+      confirmedBy: null,
+      confirmedAt: null,
+      createdAt: T,
+      inboundNo: body.inboundNo,
+      sourceName: body.sourceName,
+      createdBy: Number(body.createdBy)
+    }
+    DB.inbound.push(inbound)
+    data = inbound
   } else if (url.indexOf('/inbound') === 0) {
     data = DB.inbound
+
+  // ---------- 盘点（WLS-06） ----------
+  } else if (/^\/stock-count\/\d+\/submit$/.test(url)) {
+    data = null
   } else if (url.indexOf('/stock-count') === 0 && method === 'post') {
-    data = { id: 99 }
+    const inventory = DB.inventory.find(i => i.id === Number(body.inventoryId))
+    const count = {
+      id: nextId(DB.stockCounts),
+      systemQty: inventory ? inventory.quantity : 0,
+      stockVersion: inventory ? inventory.version : 0,
+      countedAt: T,
+      countNo: body.countNo,
+      inventoryId: Number(body.inventoryId),
+      actualQty: Number(body.actualQty),
+      reason: body.reason,
+      countedBy: Number(body.countedBy)
+    }
+    DB.stockCounts.push(count)
+    data = count
   } else if (url.indexOf('/stock-count') === 0) {
     data = DB.stockCounts
+
+  // ---------- 库存流水（WLS-07） ----------
   } else if (url.indexOf('/movements') === 0) {
-    data = DB.movements
+    data = DB.movements.filter(m =>
+      (!params.inventoryId || m.inventoryId === Number(params.inventoryId)) &&
+      (!params.movementType || m.movementType === params.movementType)
+    )
+
+  // ---------- 物流轨迹（WLS-07） ----------
   } else if (url.indexOf('/logistics/push') === 0) {
-    data = { id: 99 }
+    const event = { id: nextId(DB.logistics), receivedAt: T, ...body }
+    DB.logistics.push(event)
+    data = event
   } else if (url.indexOf('/logistics/') === 0) {
-    data = DB.logistics
+    data = DB.logistics.filter(e => e.outboundId === Number(seg[1]))
   } else {
     data = null
   }
