@@ -35,9 +35,9 @@ public class OutboundController {
 
     @PostMapping("/{id}/confirm")
     public Result<Void> confirm(@PathVariable Long id, @RequestBody Map<String, String> params) {
-        String trackingNo = params.get("trackingNo");
+        // 运单号改为服务端生成；前端传入的 trackingNo 保留兼容但不再采信
         Long confirmedBy = Long.valueOf(params.get("confirmedBy"));
-        outboundService.confirm(id, trackingNo, confirmedBy);
+        outboundService.confirm(id, null, confirmedBy);
         return Result.success();
     }
 
