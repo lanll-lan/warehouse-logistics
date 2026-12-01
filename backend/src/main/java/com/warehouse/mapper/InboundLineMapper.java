@@ -1,22 +1,25 @@
 package com.warehouse.mapper;
 
 import com.warehouse.entity.InboundLine;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 
-/**
- * WLS-05 入库明细Mapper骨架。SQL实现由该任务负责人补充。
- */
 @Mapper
 public interface InboundLineMapper {
 
-    // TODO(WLS-05): SELECT * FROM inbound_line WHERE inbound_id = #{inboundId}
+    @Select("SELECT * FROM inbound_line WHERE inbound_id = #{inboundId} ORDER BY id")
     List<InboundLine> findByInboundId(Long inboundId);
 
-    // TODO(WLS-05): INSERT，返回自增id
+    @Insert("INSERT INTO inbound_line (inbound_id, product_id, location_id, quantity) " +
+            "VALUES (#{inboundId}, #{productId}, #{locationId}, #{quantity})")
+    @Options(useGeneratedKeys = true, keyProperty = "id")
     int insert(InboundLine line);
 
-    // TODO(WLS-05): DELETE FROM inbound_line WHERE id = #{id}
+    @Delete("DELETE FROM inbound_line WHERE id = #{id}")
     int deleteById(Long id);
 }
