@@ -41,7 +41,7 @@ public class OrderService {
         return orderMapper.findById(id);
     }
 
-    public void ship(Long id) {
-        orderMapper.ship(id);
+    public int ship(Long id) {
+        return orderMapper.ship(id);
     }
 }
