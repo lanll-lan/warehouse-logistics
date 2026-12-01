@@ -30,4 +30,7 @@ public interface OutboundMapper {
 
     @Update("UPDATE outbound SET status = 'CONFIRMED', confirmed_by = #{confirmedBy}, confirmed_at = NOW(), tracking_no = #{trackingNo} WHERE id = #{id} AND status = 'PICKED'")
     int confirm(Long id, Long confirmedBy, String trackingNo);
+
+    @Update("UPDATE outbound SET status = 'DRAFT', picked_qty = NULL WHERE id = #{id} AND status = 'PICKED'")
+    int withdraw(Long id);
 }

@@ -42,6 +42,9 @@ public class OutboundService {
         if (outbound == null || !"DRAFT".equals(outbound.getStatus())) {
             throw new RuntimeException("单据状态异常");
         }
+        if (pickedQty == null || pickedQty <= 0) {
+            throw new RuntimeException("拣货数量必须大于 0");
+        }
         outboundMapper.pick(outboundId, pickedQty);
     }
 
@@ -99,6 +102,23 @@ public class OutboundService {
         // 7. 订单置为已发货，影响 0 行说明订单状态异常
         if (orderService.ship(outbound.getOrderId()) != 1) {
             throw new RuntimeException("订单发货失败，订单状态可能异常");
+        }
+    }
+
+    @Transactional
+    public void withdraw(Long outboundId) {
+        Outbound outbound = outboundMapper.findById(outboundId);
+        if (outbound == null) {
+            throw new RuntimeException("单据不存在");
+        }
+        if ("CONFIRMED".equals(outbound.getStatus())) {
+            throw new RuntimeException("已确认的出库单不能撤回");
+        }
+        if (!"PICKED".equals(outbound.getStatus())) {
+            throw new RuntimeException("单据状态异常");
+        }
+        if (outboundMapper.withdraw(outboundId) != 1) {
+            throw new RuntimeException("撤回失败，单据状态可能已变更");
         }
     }
 

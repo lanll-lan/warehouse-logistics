@@ -41,6 +41,12 @@ public class OutboundController {
         return Result.success();
     }
 
+    @PostMapping("/{id}/withdraw")
+    public Result<Void> withdraw(@PathVariable Long id) {
+        outboundService.withdraw(id);
+        return Result.success();
+    }
+
     @GetMapping
     public Result<List<Outbound>> list(@RequestParam(required = false) String outboundNo,
                                        @RequestParam(required = false) String status) {
