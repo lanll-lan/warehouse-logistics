@@ -38,6 +38,11 @@ public class InboundController {
                 parseLong(params.get("createdBy"))));
     }
 
+    @GetMapping("/{id}/line")
+    public Result<List<InboundLine>> listLines(@PathVariable Long id) {
+        return Result.success(inboundService.listLines(id));
+    }
+
     @PostMapping("/{id}/line")
     public Result<InboundLine> addLine(@PathVariable Long id, @RequestBody Map<String, String> params) {
         return Result.success(inboundService.addLine(

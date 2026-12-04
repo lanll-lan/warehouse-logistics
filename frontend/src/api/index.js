@@ -57,6 +57,7 @@ export const locationApi = {
 export const inboundApi = {
   list: params => request.get('/inbound', { params }),
   createDraft: data => request.post('/inbound/draft', data),
+  getLines: id => request.get('/inbound/' + id + '/line'),
   addLine: (id, data) => request.post('/inbound/' + id + '/line', data),
   removeLine: (id, lineId) => request.delete('/inbound/' + id + '/line/' + lineId),
   confirm: id => request.post('/inbound/' + id + '/confirm')

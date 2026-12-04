@@ -47,6 +47,11 @@ public class InboundService {
         return inboundMapper.findAll(status == null || status.trim().isEmpty() ? null : status.trim());
     }
 
+    /** 查询入库单明细列表（供入库页面展示，WLS-13 前端需要） */
+    public List<InboundLine> listLines(Long inboundId) {
+        return inboundLineMapper.findByInboundId(inboundId);
+    }
+
     @Transactional
     public Inbound draft(String inboundNo, String sourceName, Long createdBy) {
         if (inboundNo == null || inboundNo.trim().isEmpty()) {
