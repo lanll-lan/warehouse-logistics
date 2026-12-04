@@ -47,6 +47,12 @@ public class OutboundController {
         return Result.success();
     }
 
+    // WLS-11：前端"生成运单号"按钮调用，返回服务端生成的运单号字符串
+    @PostMapping("/{id}/tracking-no")
+    public Result<String> generateTrackingNo(@PathVariable Long id) {
+        return Result.success(outboundService.generateTrackingNoForOutbound(id));
+    }
+
     @GetMapping
     public Result<List<Outbound>> list(@RequestParam(required = false) String outboundNo,
                                        @RequestParam(required = false) String status) {

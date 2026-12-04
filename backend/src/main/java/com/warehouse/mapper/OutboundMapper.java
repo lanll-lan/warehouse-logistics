@@ -33,4 +33,9 @@ public interface OutboundMapper {
 
     @Update("UPDATE outbound SET status = 'DRAFT', picked_qty = NULL WHERE id = #{id} AND status = 'PICKED'")
     int withdraw(Long id);
+
+    // WLS-11：前端点击"生成运单号"时，把服务端生成的号码存到该出库单，
+    // 确认出库时复用此号码，保证前端显示与实际入库的运单号一致。
+    @Update("UPDATE outbound SET tracking_no = #{trackingNo} WHERE id = #{id}")
+    int updateTrackingNo(Long id, String trackingNo);
 }

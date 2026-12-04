@@ -75,8 +75,11 @@ public class OutboundService {
         int beforeQty = inv.getQuantity();
         int afterQty = beforeQty - pickedQty;
 
-        // 3. 由服务端生成运单号，不再采信前端传值
-        String generatedTrackingNo = generateTrackingNo();
+        // 3. 运单号：优先复用"生成运单号"按钮已存到单据上的号码（WLS-11），
+        //    没有才现场生成；始终不采信前端 confirm 传来的值。
+        String generatedTrackingNo = (outbound.getTrackingNo() != null && !outbound.getTrackingNo().isEmpty())
+                ? outbound.getTrackingNo()
+                : generateTrackingNo();
 
         // 4. 扣库存（WLS-01 乐观锁：版本不一致会更新 0 行并抛并发冲突）
         inventoryService.adjust(outbound.getInventoryId(), -pickedQty, confirmedBy);
@@ -120,6 +123,26 @@ public class OutboundService {
         if (outboundMapper.withdraw(outboundId) != 1) {
             throw new RuntimeException("撤回失败，单据状态可能已变更");
         }
+    }
+
+    /**
+     * WLS-11：供前端"生成运单号"按钮调用。
+     * 校验单据存在且未确认，生成号码并存入出库单，返回给前端展示；
+     * 确认出库时 confirm() 会复用这个号码，保证前后端一致。
+     */
+    public String generateTrackingNoForOutbound(Long outboundId) {
+        Outbound outbound = outboundMapper.findById(outboundId);
+        if (outbound == null) {
+            throw new RuntimeException("出库单不存在");
+        }
+        if ("CONFIRMED".equals(outbound.getStatus())) {
+            throw new RuntimeException("已确认的出库单不能生成运单号");
+        }
+        String trackingNo = generateTrackingNo();
+        if (outboundMapper.updateTrackingNo(outboundId, trackingNo) != 1) {
+            throw new RuntimeException("运单号保存失败");
+        }
+        return trackingNo;
     }
 
     private String generateTrackingNo() {
