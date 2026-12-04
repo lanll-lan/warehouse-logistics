@@ -335,11 +335,7 @@ import { outboundApi, orderApi, inventoryApi } from '../api'
 import { currentUserId } from '../utils/auth'
 import {
   OUTBOUND_STATUS_OPTIONS,
-  PRODUCT_OPTIONS,
-  LOCATION_OPTIONS,
-  outboundStatus,
-  productLabel,
-  locationLabel
+  outboundStatus
 } from '../data/dictionary'
 
 export default {
@@ -367,8 +363,6 @@ export default {
       // 拣选（WLS-09：多行明细）
       pickVisible: false,
       pickForm: this.emptyPickForm(),
-      productOptions: PRODUCT_OPTIONS,
-      locationOptions: LOCATION_OPTIONS,
       savingDraft: false,
       picking: false,
 
@@ -384,6 +378,19 @@ export default {
     }
   },
   computed: {
+    // 货品/库位下拉（WLS-08 起由后端接口下发，经 Vuex 缓存）
+    productOptions() {
+      return (this.$store.state.products || []).map(p => ({
+        value: p.id,
+        label: p.sku + ' ' + p.name
+      }))
+    },
+    locationOptions() {
+      return (this.$store.state.locations || []).map(l => ({
+        value: l.id,
+        label: l.locationCode + ' ' + l.name
+      }))
+    },
     totalRequired() {
       return this.pickForm.lines.reduce((sum, l) => sum + Number(l.requiredQty || 0), 0)
     },
@@ -396,8 +403,12 @@ export default {
   },
   methods: {
     outboundStatus,
-    productLabel,
-    locationLabel,
+    productLabel(id) {
+      return this.$store.getters.productLabel(id)
+    },
+    locationLabel(id) {
+      return this.$store.getters.locationLabel(id)
+    },
     emptyCreateForm() {
       return { outboundNo: '', orderId: null, inventoryId: null }
     },
@@ -416,15 +427,15 @@ export default {
       return (
         o.orderNo +
         ' | ' + o.customerName +
-        ' | ' + productLabel(o.productId) +
+        ' | ' + this.productLabel(o.productId) +
         ' | 需求' + o.quantity
       )
     },
     inventoryOptionLabel(inv) {
       return (
         '库存#' + inv.id +
-        ' | ' + productLabel(inv.productId) +
-        ' | ' + locationLabel(inv.locationId) +
+        ' | ' + this.productLabel(inv.productId) +
+        ' | ' + this.locationLabel(inv.locationId) +
         ' | 可用' + inv.quantity
       )
     },
@@ -682,6 +693,8 @@ export default {
     }
   },
   created() {
+    this.$store.dispatch('fetchProducts')
+    this.$store.dispatch('fetchLocations')
     this.loadData()
   }
 }
