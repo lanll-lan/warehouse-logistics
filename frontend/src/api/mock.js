@@ -192,7 +192,9 @@ export function mockAdapter(config) {
     }
 
   } else if (url.indexOf('/outbound') === 0) {
-    data = DB.outbound
+    data = DB.outbound.filter(o =>
+      (!params.outboundNo || o.outboundNo.indexOf(params.outboundNo) >= 0) &&
+      (!params.status || o.status === params.status))
 
   // ---------- 入库（WLS-05） ----------
   } else if (/^\/inbound\/\d+\/line\/\d+$/.test(url)) {
@@ -268,12 +270,41 @@ export function mockAdapter(config) {
     )
 
   // ---------- 物流轨迹（WLS-07） ----------
+  } else if (url.indexOf('/logistics/pending') === 0) {
+    // 已确认且尚无轨迹的出库单，按确认时间倒序（与后端一致）
+    data = DB.outbound.filter(o => o.status === 'CONFIRMED' &&
+      !DB.logistics.some(e => e.outboundId === o.id))
   } else if (url.indexOf('/logistics/push') === 0) {
-    const event = { id: nextId(DB.logistics), receivedAt: T, ...body }
+    const statusOrder = ['PICKED_UP', 'IN_TRANSIT', 'DELIVERED']
+    const eventId = body.externalEventId
+    const outboundId = Number(body.outboundId)
+    const status = body.status
+    const eventTime = body.eventTime
+    const existed = DB.logistics.find(e => e.externalEventId === eventId)
+    if (existed) {
+      // 幂等：内容与原来一致则原样返回
+      if (existed.outboundId === outboundId && existed.status === status && existed.eventTime === eventTime) {
+        data = existed
+        return Promise.resolve({ data: { code: 200, message: 'success', data }, status: 200, statusText: 'OK', headers: {}, config, request: {} })
+      }
+      throw new Error('事件号重复但内容不一致')
+    }
+    const history = DB.logistics.filter(e => e.outboundId === outboundId)
+      .sort((a, b) => b.eventTime.localeCompare(a.eventTime))
+    if (history.length === 0) {
+      if (status !== 'PICKED_UP') throw new Error('首条事件必须是已揽收')
+    } else {
+      const last = history[0]
+      if (last.status === status) throw new Error('该运单已存在相同状态的事件')
+      if (statusOrder.indexOf(status) !== statusOrder.indexOf(last.status) + 1) throw new Error('状态推进不合法')
+      if (eventTime < last.eventTime) throw new Error('事件时间早于上一条事件')
+    }
+    const event = { id: nextId(DB.logistics), receivedAt: T, ...body, outboundId }
     DB.logistics.push(event)
     data = event
   } else if (url.indexOf('/logistics/') === 0) {
     data = DB.logistics.filter(e => e.outboundId === Number(seg[1]))
+      .sort((a, b) => b.eventTime.localeCompare(a.eventTime))
   } else {
     data = null
   }

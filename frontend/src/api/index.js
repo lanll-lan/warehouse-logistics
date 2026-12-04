@@ -77,5 +77,6 @@ export const movementApi = {
 // 物流轨迹（WLS-07）
 export const logisticsApi = {
   list: outboundId => request.get('/logistics/' + outboundId),
+  pending: () => request.get('/logistics/pending'),
   push: data => request.post('/logistics/push', data)
 }
