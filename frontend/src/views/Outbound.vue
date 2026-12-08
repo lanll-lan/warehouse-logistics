@@ -294,6 +294,23 @@
           </div>
         </el-form-item>
       </el-form>
+            <el-divider content-position="left">出库复核</el-divider>
+      <p v-if="!review">正在读取复核数据…</p>
+      <el-alert v-else-if="review.error" :title="review.error" type="error" :closable="false" />
+      <template v-else>
+        <p>库存校验：{{ review.stockError || '通过' }}</p>
+        <p>资料校验：{{ review.orderError || '通过' }}</p>
+        <el-table v-if="review.lines.length" :data="review.lines" size="mini" border>
+          <el-table-column label="货品">
+            <template slot-scope="scope">{{ productLabel(scope.row.productId) }}</template>
+          </el-table-column>
+          <el-table-column label="库位">
+            <template slot-scope="scope">{{ locationLabel(scope.row.locationId) }}</template>
+          </el-table-column>
+          <el-table-column prop="requiredQty" label="需求数量" />
+          <el-table-column prop="pickedQty" label="实拣数量" />
+        </el-table>
+      </template>
       <el-divider content-position="left">本次提交会改什么</el-divider>
       <div class="commit-preview">
         <div class="commit-item">
@@ -318,10 +335,17 @@
 
       <div slot="footer">
         <el-button @click="confirmVisible = false">关 闭</el-button>
+                <el-button
+          v-if="!confirmDone"
+          :loading="withdrawing"
+          :disabled="confirming"
+          @click="withdrawReview"
+        >撤回复核</el-button>
         <el-button
           v-if="!confirmDone"
           type="primary"
           :loading="confirming"
+          :disabled="withdrawing || !review || !review.passed"
           @click="submitConfirm"
         >确认出库</el-button>
         <el-tag v-else type="success">已提交，不可再次操作</el-tag>
@@ -373,6 +397,8 @@ export default {
         trackingNo: [{ required: true, message: '请生成运单号', trigger: 'change' }]
       },
       confirming: false,
+      withdrawing: false,
+      review: null,
       generating: false,
       confirmDone: false
     }
@@ -601,12 +627,14 @@ export default {
         this.$message.warning('请先完成所有明细的标记，且实拣数量需与需求数量一致')
         return
       }
-      const totalPicked = this.pickForm.lines.reduce(
-        (sum, l) => sum + Number(l.pickedQty || 0), 0
+      const { id, lines } = this.pickForm
+      const totalPicked = lines.reduce(
+        (sum, line) => sum + Number(line.pickedQty || 0), 0
       )
       this.picking = true
       outboundApi
-        .pick(this.pickForm.id, totalPicked)
+        .saveLines(id, lines)
+        .then(() => outboundApi.pick(id, totalPicked))
         .then(() => {
           this.$message.success('拣选完成，单据状态已更新为「已拣选」')
           this.pickVisible = false
@@ -619,8 +647,8 @@ export default {
     },
 
     // ---------- 确认出库（WLS-11） ----------
-    openConfirm(row) {
-      if (row.status === 'CONFIRMED') return
+        openConfirm(row) {
+      if (row.status !== 'PICKED') return
       this.confirmDone = false
       this.confirmForm = {
         id: row.id,
@@ -632,16 +660,81 @@ export default {
         trackingNo: ''
       }
       this.confirmVisible = true
+      this.loadReview()
       this.generateTracking()
-      // 摘要里要显示关联订单号（后端暂无按 id 查询接口，取列表 frontend 过滤）
-      orderApi
-        .list()
-        .then(orders => {
-          if (this.confirmForm.id !== row.id) return
-          const order = (orders || []).find(o => o.id === row.orderId)
-          this.confirmForm.orderNo = order ? order.orderNo : ''
+    },
+    async loadReview() {
+      const form = this.confirmForm
+      this.review = null
+
+      try {
+        const [lines, orders, inventories] = await Promise.all([
+          outboundApi.lines(form.id),
+          orderApi.list(),
+          inventoryApi.list()
+        ])
+        if (form !== this.confirmForm || !this.confirmVisible) return
+
+        const order = (orders || []).find(item =>
+          String(item.id) === String(form.orderId)
+        )
+        form.orderNo = order ? order.orderNo : ''
+        this.review = this.checkReview(
+          lines || [], order, inventories || [], form.pickedQty
+        )
+      } catch {
+        if (form === this.confirmForm && this.confirmVisible) {
+          this.review = { error: '复核数据读取失败，请关闭弹窗后重试', passed: false }
+        }
+      }
+    },
+    checkReview(lines, order, inventories, pickedQty) {
+      const total = lines.reduce((sum, line) => sum + Number(line.pickedQty), 0)
+      const orderMatches = Boolean(order) && lines.length > 0 &&
+        total === Number(order.quantity) && total === Number(pickedQty) &&
+        lines.every(line => {
+          const qty = Number(line.pickedQty)
+          return line.marked && Number.isInteger(qty) && qty > 0 &&
+            qty === Number(line.requiredQty) &&
+            String(line.productId) === String(order.productId) &&
+            line.locationId != null
         })
-        .catch(() => {})
+
+      const neededByLocation = new Map()
+      for (const line of lines) {
+        const key = `${line.productId}:${line.locationId}`
+        const group = neededByLocation.get(key) || {
+          productId: line.productId,
+          locationId: line.locationId,
+          needed: 0
+        }
+        group.needed += Number(line.pickedQty)
+        neededByLocation.set(key, group)
+      }
+
+      let stockError = lines.length ? '' : '暂无可复核的拣选明细'
+      for (const group of neededByLocation.values()) {
+        const stock = inventories.find(item =>
+          String(item.productId) === String(group.productId) &&
+          String(item.locationId) === String(group.locationId)
+        )
+        const available = stock ? Number(stock.quantity) : 0
+        if (!Number.isFinite(available) || !Number.isFinite(group.needed) || group.needed <= 0) {
+          stockError = '库存或实拣数量无效'
+          break
+        }
+        if (available < group.needed) {
+          stockError = `库存不足：${this.locationLabel(group.locationId)} 可用 ${available}，需出库 ${group.needed}`
+          break
+        }
+      }
+
+      return {
+        lines,
+        stockError,
+        orderError: orderMatches ? '' : '订单货品、需求数量或拣选明细不一致',
+        passed: orderMatches && !stockError
+      }
     },
     // 运单号自动生成：当前走 mock。A 的接口就绪后只需改 api/index.js 中的 generateTrackingNo，
     // 这里的界面与调用方式保持不变。
@@ -667,8 +760,24 @@ export default {
       this.confirmDone = false
       if (this.$refs.confirmForm) this.$refs.confirmForm.resetFields()
     },
+        async withdrawReview() {
+      const { id } = this.confirmForm
+      if (!id || this.withdrawing || this.confirming || this.confirmDone) return
+
+      this.withdrawing = true
+      try {
+        await outboundApi.withdraw(id)
+        if (this.confirmForm.id === id) this.confirmVisible = false
+        this.$message.success('已撤回复核，出库单已退回草稿')
+        this.loadData()
+      } catch {
+        this.$message.error('撤回复核失败，请重试')
+      } finally {
+        this.withdrawing = false
+      }
+    },
     submitConfirm() {
-      if (this.confirmDone) return
+      if (this.confirmDone || this.confirming || this.withdrawing || !this.review || !this.review.passed) return
       this.$refs.confirmForm.validate(valid => {
         if (!valid) return
         const confirmedBy = currentUserId()
